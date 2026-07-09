@@ -30,6 +30,7 @@ const RESTRICTED_ACCESS_USER_IDS = (process.env.RESTRICTED_ACCESS_USER_IDS || ''
   .split(',')
   .map(id => id.trim())
   .filter(Boolean);
+const INSUFFICIENT_PERMS_MSG = '❌ У вас недостатньо прав для виконання цієї команди.';
 
 const DATA_DIR = path.join(__dirname, 'data');
 const WARNINGS_FILE = path.join(DATA_DIR, 'warnings.json');
@@ -369,7 +370,7 @@ client.on('interactionCreate', async interaction => {
 
       case 'warn': {
         if (!hasRestrictedAccess(interaction.member)) {
-          return interaction.reply({ content: '❌ Немає прав для попереджень.', ephemeral: true });
+          return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
         }
         const target = interaction.options.getMember('user');
         const reason = interaction.options.getString('reason') || 'Без причини';
@@ -383,7 +384,7 @@ client.on('interactionCreate', async interaction => {
 
       case 'unwarn': {
         if (!hasRestrictedAccess(interaction.member)) {
-          return interaction.reply({ content: '❌ Немає прав для зняття попереджень.', ephemeral: true });
+          return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
         }
         const target = interaction.options.getMember('user');
         const guildId = interaction.guildId;
@@ -399,7 +400,7 @@ client.on('interactionCreate', async interaction => {
 
       case 'kick': {
         if (!hasRestrictedAccess(interaction.member)) {
-          return interaction.reply({ content: '❌ Немає прав для вигнання.', ephemeral: true });
+          return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
         }
         const target = interaction.options.getMember('user');
         const reason = interaction.options.getString('reason') || 'Без причини';
@@ -409,7 +410,7 @@ client.on('interactionCreate', async interaction => {
 
       case 'ban': {
         if (!hasRestrictedAccess(interaction.member)) {
-          return interaction.reply({ content: '❌ Немає прав для бану.', ephemeral: true });
+          return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
         }
         const target = interaction.options.getUser('user');
         const reason = interaction.options.getString('reason') || 'Без причини';
@@ -419,7 +420,7 @@ client.on('interactionCreate', async interaction => {
 
       case 'clear': {
         if (!hasRestrictedAccess(interaction.member)) {
-          return interaction.reply({ content: '❌ Немає прав для очищення чату.', ephemeral: true });
+          return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
         }
         const count = interaction.options.getInteger('count');
         if (count < 1 || count > 100) {
@@ -431,7 +432,7 @@ client.on('interactionCreate', async interaction => {
 
       case 'mute': {
         if (!hasRestrictedAccess(interaction.member)) {
-          return interaction.reply({ content: '❌ Немає прав для заглушення.', ephemeral: true });
+          return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
         }
         const target = interaction.options.getMember('user');
         const minutes = interaction.options.getInteger('minutes');
@@ -442,7 +443,7 @@ client.on('interactionCreate', async interaction => {
 
       case 'unmute': {
         if (!hasRestrictedAccess(interaction.member)) {
-          return interaction.reply({ content: '❌ Немає прав для зняття заглушення.', ephemeral: true });
+          return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
         }
         const target = interaction.options.getMember('user');
         await target.timeout(null);
@@ -599,7 +600,7 @@ client.on('interactionCreate', async interaction => {
         
         if (subcommand === 'додати') {
           if (!hasRestrictedAccess(interaction.member)) {
-            return interaction.reply({ content: '❌ Тільки з певною роллю або користувачем можна додавати бізнес.', ephemeral: true });
+            return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
           }
           const name = interaction.options.getString('назва');
           const income = interaction.options.getInteger('дохід');
@@ -621,7 +622,7 @@ client.on('interactionCreate', async interaction => {
         
         if (subcommand === 'планування') {
           if (!hasRestrictedAccess(interaction.member)) {
-            return interaction.reply({ content: '❌ Тільки з певною роллю або користувачем можна планувати клан-війни.', ephemeral: true });
+            return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
           }
           const opponent = interaction.options.getString('супротивник');
           const time = interaction.options.getString('час');
@@ -671,7 +672,7 @@ client.on('interactionCreate', async interaction => {
         }
         if (subcommand === 'встановити') {
           if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.ModerateMembers)) {
-            return interaction.reply({ content: '❌ Немає прав для встановлення рангу.', ephemeral: true });
+            return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
           }
           const user = interaction.options.getUser('учасник');
           const newRank = interaction.options.getString('ранг');
