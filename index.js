@@ -18,6 +18,18 @@ const GUILD_ID = process.env.GUILD_ID;
 const FAMILY_NAME = process.env.FAMILY_NAME || 'GTA 5 NG';
 const FAMILY_LEADER = process.env.FAMILY_LEADER || 'Лідер';
 const NEW_MEMBER_ROLE_NAME = process.env.NEW_MEMBER_ROLE_NAME || 'Новачок';
+const RESTRICTED_ACCESS_ROLE_NAMES = (process.env.RESTRICTED_ACCESS_ROLE_NAMES || '')
+  .split(',')
+  .map(value => value.trim())
+  .filter(Boolean);
+const RESTRICTED_ACCESS_ROLE_IDS = (process.env.RESTRICTED_ACCESS_ROLE_IDS || '')
+  .split(',')
+  .map(value => value.trim())
+  .filter(Boolean);
+const RESTRICTED_ACCESS_USER_IDS = (process.env.RESTRICTED_ACCESS_USER_IDS || '')
+  .split(',')
+  .map(id => id.trim())
+  .filter(Boolean);
 
 const DATA_DIR = path.join(__dirname, 'data');
 const WARNINGS_FILE = path.join(DATA_DIR, 'warnings.json');
@@ -70,6 +82,32 @@ function parseDurationToMs(input) {
   const unit = match[2].toLowerCase();
   const factors = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
   return amount * factors[unit];
+}
+
+function hasRestrictedAccess(member) {
+  if (!member) return false;
+
+  const hasDiscordModerationPermission = member.permissions?.has(PermissionsBitField.Flags.Administrator)
+    || member.permissions?.has(PermissionsBitField.Flags.ModerateMembers)
+    || member.permissions?.has(PermissionsBitField.Flags.KickMembers)
+    || member.permissions?.has(PermissionsBitField.Flags.BanMembers)
+    || member.permissions?.has(PermissionsBitField.Flags.ManageMessages);
+
+  if (hasDiscordModerationPermission) return true;
+
+  const memberRoles = member.roles?.cache || [];
+  const memberRoleNames = memberRoles.map(role => role.name.toLowerCase());
+  const memberRoleIds = memberRoles.map(role => role.id);
+  const allowedRoleValues = [
+    ...RESTRICTED_ACCESS_ROLE_NAMES.map(name => name.toLowerCase()),
+    ...RESTRICTED_ACCESS_ROLE_IDS
+  ];
+  const hasConfiguredRole = memberRoleNames.some(roleName => allowedRoleValues.includes(roleName))
+    || memberRoleIds.some(roleId => allowedRoleValues.includes(roleId));
+
+  if (hasConfiguredRole) return true;
+
+  return RESTRICTED_ACCESS_USER_IDS.includes(member.id);
 }
 
 function getGuildWarnings(guildId, userId) {
@@ -330,7 +368,7 @@ client.on('interactionCreate', async interaction => {
         return interaction.reply(`👑 Лідер сімʼї: ${FAMILY_LEADER}`);
 
       case 'warn': {
-        if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.ModerateMembers)) {
+        if (!hasRestrictedAccess(interaction.member)) {
           return interaction.reply({ content: '❌ Немає прав для попереджень.', ephemeral: true });
         }
         const target = interaction.options.getMember('user');
@@ -344,7 +382,7 @@ client.on('interactionCreate', async interaction => {
       }
 
       case 'unwarn': {
-        if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.ModerateMembers)) {
+        if (!hasRestrictedAccess(interaction.member)) {
           return interaction.reply({ content: '❌ Немає прав для зняття попереджень.', ephemeral: true });
         }
         const target = interaction.options.getMember('user');
@@ -360,7 +398,7 @@ client.on('interactionCreate', async interaction => {
       }
 
       case 'kick': {
-        if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.KickMembers)) {
+        if (!hasRestrictedAccess(interaction.member)) {
           return interaction.reply({ content: '❌ Немає прав для вигнання.', ephemeral: true });
         }
         const target = interaction.options.getMember('user');
@@ -370,7 +408,7 @@ client.on('interactionCreate', async interaction => {
       }
 
       case 'ban': {
-        if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.BanMembers)) {
+        if (!hasRestrictedAccess(interaction.member)) {
           return interaction.reply({ content: '❌ Немає прав для бану.', ephemeral: true });
         }
         const target = interaction.options.getUser('user');
@@ -380,7 +418,7 @@ client.on('interactionCreate', async interaction => {
       }
 
       case 'clear': {
-        if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageMessages)) {
+        if (!hasRestrictedAccess(interaction.member)) {
           return interaction.reply({ content: '❌ Немає прав для очищення чату.', ephemeral: true });
         }
         const count = interaction.options.getInteger('count');
@@ -392,7 +430,7 @@ client.on('interactionCreate', async interaction => {
       }
 
       case 'mute': {
-        if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.ModerateMembers)) {
+        if (!hasRestrictedAccess(interaction.member)) {
           return interaction.reply({ content: '❌ Немає прав для заглушення.', ephemeral: true });
         }
         const target = interaction.options.getMember('user');
@@ -403,7 +441,7 @@ client.on('interactionCreate', async interaction => {
       }
 
       case 'unmute': {
-        if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.ModerateMembers)) {
+        if (!hasRestrictedAccess(interaction.member)) {
           return interaction.reply({ content: '❌ Немає прав для зняття заглушення.', ephemeral: true });
         }
         const target = interaction.options.getMember('user');
@@ -547,10 +585,6 @@ client.on('interactionCreate', async interaction => {
         return interaction.reply(`📊 Опитування завершено:\n${summary}`);
       }
 
-      case 'biz':
-        return interaction.reply('💼 Бізнес для сімʼї: перевірка активів і доходів.');
-      case 'clanwar':
-        return interaction.reply('⚔️ Клан-війна: підготуй команду та вкажи час.');
       case 'meeting':
         return interaction.reply('🗓️ Зустріч: узгодь час і місце у лідера.');
       case 'report':
@@ -564,6 +598,9 @@ client.on('interactionCreate', async interaction => {
         if (!businesses[guildId]) businesses[guildId] = [];
         
         if (subcommand === 'додати') {
+          if (!hasRestrictedAccess(interaction.member)) {
+            return interaction.reply({ content: '❌ Тільки з певною роллю або користувачем можна додавати бізнес.', ephemeral: true });
+          }
           const name = interaction.options.getString('назва');
           const income = interaction.options.getInteger('дохід');
           businesses[guildId].push({ name, income, owner: interaction.user.tag, createdAt: new Date().toISOString() });
@@ -583,6 +620,9 @@ client.on('interactionCreate', async interaction => {
         const guildId = interaction.guildId;
         
         if (subcommand === 'планування') {
+          if (!hasRestrictedAccess(interaction.member)) {
+            return interaction.reply({ content: '❌ Тільки з певною роллю або користувачем можна планувати клан-війни.', ephemeral: true });
+          }
           const opponent = interaction.options.getString('супротивник');
           const time = interaction.options.getString('час');
           const day = interaction.options.getInteger('день');
