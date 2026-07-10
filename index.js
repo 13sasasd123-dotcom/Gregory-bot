@@ -9,7 +9,9 @@ const {
   Routes,
   SlashCommandBuilder,
   PermissionsBitField,
-  EmbedBuilder
+  EmbedBuilder,
+  GuildScheduledEventEntityType,
+  GuildScheduledEventPrivacyLevel
 } = require('discord.js');
 
 const TOKEN = process.env.DISCORD_TOKEN;
@@ -41,6 +43,8 @@ const CLANWARS_FILE = path.join(DATA_DIR, 'clanwars.json');
 const MEETINGS_FILE = path.join(DATA_DIR, 'meetings.json');
 const EVENTS_FILE = path.join(DATA_DIR, 'events.json');
 const RANKS_FILE = path.join(DATA_DIR, 'ranks.json');
+const REPORTS_FILE = path.join(DATA_DIR, 'reports.json');
+const SALARY_FILE = path.join(DATA_DIR, 'salary.json');
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -65,6 +69,8 @@ let clanwars = loadJson(CLANWARS_FILE, []);
 let meetings = loadJson(MEETINGS_FILE, []);
 let events = loadJson(EVENTS_FILE, []);
 let ranks = loadJson(RANKS_FILE, {});
+let reports = loadJson(REPORTS_FILE, []);
+let salaries = loadJson(SALARY_FILE, {});
 let activePolls = [];
 
 function saveWarnings() { saveJson(WARNINGS_FILE, warnings); }
@@ -75,6 +81,8 @@ function saveClanwars() { saveJson(CLANWARS_FILE, clanwars); }
 function saveMeetings() { saveJson(MEETINGS_FILE, meetings); }
 function saveEvents() { saveJson(EVENTS_FILE, events); }
 function saveRanks() { saveJson(RANKS_FILE, ranks); }
+function saveReports() { saveJson(REPORTS_FILE, reports); }
+function saveSalaries() { saveJson(SALARY_FILE, salaries); }
 
 function parseDurationToMs(input) {
   const match = String(input).trim().match(/^(\d+)([smhd])$/i);
@@ -83,6 +91,27 @@ function parseDurationToMs(input) {
   const unit = match[2].toLowerCase();
   const factors = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
   return amount * factors[unit];
+}
+
+// Парсить дату "ДД.ММ.РРРР" і час "ГГ:ХХ" в об'єкт Date. Повертає null, якщо формат невірний.
+function parseEventDateTime(dateStr, timeStr) {
+  const dateMatch = String(dateStr).trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+  const timeMatch = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!dateMatch || !timeMatch) return null;
+
+  const day = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const year = Number(dateMatch[3]);
+  const hour = Number(timeMatch[1]);
+  const minute = Number(timeMatch[2]);
+
+  if (month < 1 || month > 12 || hour > 23 || minute > 59) return null;
+
+  const date = new Date(year, month - 1, day, hour, minute, 0);
+  // Перевіряємо, що дата не "переповнилась" (напр. 31.02 перетворилось на березень)
+  if (date.getDate() !== day || date.getMonth() !== month - 1 || date.getFullYear() !== year) return null;
+
+  return date;
 }
 
 function hasRestrictedAccess(member) {
@@ -133,7 +162,7 @@ function buildHelpEmbed() {
       { name: 'Нагадування', value: '/remind створити\n/remind список\n/remind видалити' },
       { name: 'Дні народження', value: '/birthday встановити\n/birthday переглянути\n/birthday список' },
       { name: 'Опитування', value: '/poll\n/vote\n/poll_end' },
-      { name: 'Для сімʼї', value: '/biz\n/clanwar\n/meeting\n/event\n/report\n/salary\n/rank\n/promote\n/demote' }
+      { name: 'Для сімʼї', value: '/biz\n/clanwar\n/meeting\n/event *(доступ обмежено)*\n/report\n/salary\n/rank\n/promote\n/demote' }
     );
 }
 
@@ -195,7 +224,18 @@ const commands = [
     .addStringOption(o => o.setName('причина').setDescription('Причина').setRequired(false)),
   new SlashCommandBuilder().setName('demote').setDescription('Понизити учасника')
     .addUserOption(o => o.setName('учасник').setDescription('Учасник для понження').setRequired(true))
-    .addStringOption(o => o.setName('причина').setDescription('Причина').setRequired(false))
+    .addStringOption(o => o.setName('причина').setDescription('Причина').setRequired(false)),
+  new SlashCommandBuilder().setName('event').setDescription("Створити подію сім'ї (доступ обмежено)")
+    .addStringOption(o => o.setName('назва').setDescription('Назва події').setRequired(true))
+    .addStringOption(o => o.setName('дата').setDescription('Дата у форматі ДД.ММ.РРРР').setRequired(true))
+    .addStringOption(o => o.setName('час').setDescription('Час у форматі ГГ:ХХ').setRequired(true))
+    .addStringOption(o => o.setName('опис').setDescription('Опис події').setRequired(true))
+    .addIntegerOption(o => o.setName('тривалість').setDescription('Тривалість у годинах (за замовчуванням 3)').setRequired(false).setMinValue(1).setMaxValue(72)),
+  new SlashCommandBuilder().setName('report').setDescription("Надіслати рапорт лідерству")
+    .addStringOption(o => o.setName('текст').setDescription('Текст рапорту').setRequired(true)),
+  new SlashCommandBuilder().setName('salary').setDescription("Зарплата учасників сім'ї")
+    .addSubcommand(s => s.setName('переглянути').setDescription('Переглянути зарплату').addUserOption(o => o.setName('учасник').setDescription('Чию зарплату переглянути (за замовчуванням свою)').setRequired(false)))
+    .addSubcommand(s => s.setName('встановити').setDescription('Встановити зарплату (обмежений доступ)').addUserOption(o => o.setName('учасник').setDescription('Учасник').setRequired(true)).addIntegerOption(o => o.setName('сума').setDescription('Сума зарплати').setRequired(true)))
 ].map(c => c.toJSON());
 
 const rest = new REST({ version: '10' }).setToken(TOKEN);
@@ -300,8 +340,13 @@ client.on('messageReactionAdd', async (reaction, user) => {
     
     const emojiIndex = poll.emojis.indexOf(reaction.emoji.name);
     if (emojiIndex !== -1) {
+      if (!poll.voters) poll.voters = {};
+      const previousChoice = poll.voters[user.id];
+      if (previousChoice === emojiIndex) return; // вже голосував саме за цей варіант
+      if (previousChoice !== undefined) poll.votes[previousChoice] -= 1; // забираємо попередній голос
+      poll.voters[user.id] = emojiIndex;
       poll.votes[emojiIndex] += 1;
-      
+
       // Оновлюємо EMBED з новими результатами
       const updatedEmbed = new EmbedBuilder()
         .setColor(0x57f287)
@@ -543,6 +588,7 @@ client.on('interactionCreate', async interaction => {
           question,
           options,
           votes: Array(options.length).fill(0),
+          voters: {},
           emojis: emojis.slice(0, options.length),
           duration: durationMs,
           startTime: Date.now()
@@ -572,8 +618,16 @@ client.on('interactionCreate', async interaction => {
         if (choice < 1 || choice > poll.options.length) {
           return interaction.reply({ content: `⚠️ Вибери число від 1 до ${poll.options.length}.`, ephemeral: true });
         }
-        poll.votes[choice - 1] += 1;
-        return interaction.reply(`✅ Ваш голос за «${poll.options[choice - 1]}» зараховано.`, { ephemeral: true });
+        if (!poll.voters) poll.voters = {};
+        const chosenIndex = choice - 1;
+        const previousChoice = poll.voters[interaction.user.id];
+        if (previousChoice === chosenIndex) {
+          return interaction.reply({ content: `ℹ️ Ти вже голосував(-ла) за «${poll.options[chosenIndex]}».`, ephemeral: true });
+        }
+        if (previousChoice !== undefined) poll.votes[previousChoice] -= 1;
+        poll.voters[interaction.user.id] = chosenIndex;
+        poll.votes[chosenIndex] += 1;
+        return interaction.reply({ content: `✅ Ваш голос за «${poll.options[chosenIndex]}» зараховано.`, ephemeral: true });
       }
 
       case 'poll_end': {
@@ -586,13 +640,136 @@ client.on('interactionCreate', async interaction => {
         return interaction.reply(`📊 Опитування завершено:\n${summary}`);
       }
 
-      case 'meeting':
-        return interaction.reply('🗓️ Зустріч: узгодь час і місце у лідера.');
-      case 'report':
-        return interaction.reply('📝 Звіт: підбивай результати після активностей.');
-      case 'salary':
-        return interaction.reply('💰 Зарплата: узгоджена з лідером сімʼї.');
-      
+      case 'report': {
+        const text = interaction.options.getString('текст');
+        const report = {
+          guildId: interaction.guildId,
+          userId: interaction.user.id,
+          tag: interaction.user.tag,
+          text,
+          createdAt: new Date().toISOString()
+        };
+        reports.push(report);
+        saveReports();
+
+        const embed = new EmbedBuilder()
+          .setColor(0xfee75c)
+          .setTitle('📝 Новий рапорт')
+          .setDescription(text)
+          .addFields({ name: 'Від кого', value: `${interaction.user}`, inline: true })
+          .setTimestamp();
+
+        await interaction.reply({ embeds: [embed] });
+
+        // Якщо є канал "рапорти" або "reports" — дублюємо рапорт туди
+        const reportChannel = interaction.guild.channels.cache.find(
+          ch => ['рапорти', 'reports', 'звіти'].includes(ch.name.toLowerCase()) && ch.isTextBased?.()
+        );
+        if (reportChannel && reportChannel.id !== interaction.channelId) {
+          reportChannel.send({ embeds: [embed] }).catch(() => {});
+        }
+        return;
+      }
+
+      case 'salary': {
+        const subcommand = interaction.options.getSubcommand();
+        const guildId = interaction.guildId;
+        if (!salaries[guildId]) salaries[guildId] = {};
+
+        if (subcommand === 'переглянути') {
+          const user = interaction.options.getUser('учасник') || interaction.user;
+          const amount = salaries[guildId][user.id] || 0;
+          return interaction.reply(`💰 Зарплата **${user.tag}**: **${amount}**$`);
+        }
+        if (subcommand === 'встановити') {
+          if (!hasRestrictedAccess(interaction.member)) {
+            return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
+          }
+          const user = interaction.options.getUser('учасник');
+          const amount = interaction.options.getInteger('сума');
+          salaries[guildId][user.id] = amount;
+          saveSalaries();
+          return interaction.reply(`✅ Зарплату **${user.tag}** встановлено: **${amount}**$`);
+        }
+        break;
+      }
+
+      case 'event': {
+        if (!hasRestrictedAccess(interaction.member)) {
+          return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
+        }
+
+        const name = interaction.options.getString('назва');
+        const dateStr = interaction.options.getString('дата');
+        const timeStr = interaction.options.getString('час');
+        const description = interaction.options.getString('опис');
+        const durationHours = interaction.options.getInteger('тривалість') || 3;
+
+        const startDate = parseEventDateTime(dateStr, timeStr);
+        if (!startDate) {
+          return interaction.reply({
+            content: '⚠️ Невірний формат дати або часу. Використовуй дату як `31.12.2026` і час як `18:30`.',
+            ephemeral: true
+          });
+        }
+        if (startDate.getTime() <= Date.now()) {
+          return interaction.reply({ content: '⚠️ Дата й час події мають бути в майбутньому.', ephemeral: true });
+        }
+
+        const endDate = new Date(startDate.getTime() + durationHours * 60 * 60 * 1000);
+
+        const embed = new EmbedBuilder()
+          .setColor(0x5865f2)
+          .setTitle(`📅  ${name}`)
+          .setDescription(`*${description}*`)
+          .addFields(
+            { name: '🗓️ Дата', value: dateStr, inline: true },
+            { name: '🕐 Час', value: timeStr, inline: true },
+            { name: '⏳ Тривалість', value: `${durationHours} год.`, inline: true }
+          )
+          .setFooter({ text: `Організатор: ${interaction.user.tag}` })
+          .setTimestamp(startDate);
+
+        let discordEventId = null;
+        let discordEventError = null;
+        try {
+          const scheduledEvent = await interaction.guild.scheduledEvents.create({
+            name: name.slice(0, 100),
+            scheduledStartTime: startDate,
+            scheduledEndTime: endDate,
+            privacyLevel: GuildScheduledEventPrivacyLevel.GuildOnly,
+            entityType: GuildScheduledEventEntityType.External,
+            description: description.slice(0, 1000),
+            entityMetadata: { location: `#${interaction.channel.name}` }
+          });
+          discordEventId = scheduledEvent.id;
+        } catch (error) {
+          discordEventError = error.message;
+          console.error('Не вдалося створити подію Discord:', error);
+        }
+
+        events.push({
+          guildId: interaction.guildId,
+          name,
+          description,
+          startAt: startDate.toISOString(),
+          endAt: endDate.toISOString(),
+          createdBy: interaction.user.tag,
+          discordEventId,
+          createdAt: new Date().toISOString()
+        });
+        saveEvents();
+
+        if (!discordEventId) {
+          embed.addFields({
+            name: '⚠️ Увага',
+            value: 'Не вдалося створити подію в розділі "Мероприятия" сервера (боту потрібен дозвіл **Manage Events**). Embed нижче все одно опубліковано.'
+          });
+        }
+
+        return interaction.reply({ embeds: [embed] });
+      }
+
       case 'biz': {
         const subcommand = interaction.options.getSubcommand();
         const guildId = interaction.guildId;
