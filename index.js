@@ -1,4 +1,3 @@
-
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
@@ -11,7 +10,15 @@ const {
   PermissionsBitField,
   EmbedBuilder,
   GuildScheduledEventEntityType,
-  GuildScheduledEventPrivacyLevel
+  GuildScheduledEventPrivacyLevel,
+  GuildScheduledEventStatus,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  StringSelectMenuBuilder
 } = require('discord.js');
 
 const TOKEN = process.env.DISCORD_TOKEN;
@@ -114,6 +121,25 @@ function parseEventDateTime(dateStr, timeStr) {
   return date;
 }
 
+// Знаходить учасника гільдії за текстом: згадка <@id>, чистий ID або юзернейм
+async function resolveMemberInput(guild, rawInput) {
+  const text = String(rawInput).trim();
+  const mentionMatch = text.match(/^<@!?(\d{15,25})>$/);
+  const idCandidate = mentionMatch ? mentionMatch[1] : (/^\d{15,25}$/.test(text) ? text : null);
+
+  if (idCandidate) {
+    return guild.members.fetch(idCandidate).catch(() => null);
+  }
+
+  await guild.members.fetch().catch(() => {});
+  const lower = text.toLowerCase();
+  return (
+    guild.members.cache.find(
+      m => m.user.username.toLowerCase() === lower || m.user.tag.toLowerCase() === lower || m.displayName.toLowerCase() === lower
+    ) || null
+  );
+}
+
 function hasRestrictedAccess(member) {
   if (!member) return false;
 
@@ -151,6 +177,19 @@ function getGuildBirthdays(guildId) {
   return birthdays[guildId];
 }
 
+function buildActionEmbedReply(title, targetTag, moderatorTag, reason, color) {
+  const embed = new EmbedBuilder()
+    .setColor(color)
+    .setTitle(title)
+    .addFields(
+      { name: 'Учасник', value: targetTag, inline: true },
+      { name: 'Модератор', value: moderatorTag, inline: true },
+      { name: 'Причина', value: reason }
+    )
+    .setTimestamp();
+  return { embeds: [embed] };
+}
+
 function buildHelpEmbed() {
   return new EmbedBuilder()
     .setColor(0x5865f2)
@@ -162,7 +201,7 @@ function buildHelpEmbed() {
       { name: 'Нагадування', value: '/remind створити\n/remind список\n/remind видалити' },
       { name: 'Дні народження', value: '/birthday встановити\n/birthday переглянути\n/birthday список' },
       { name: 'Опитування', value: '/poll\n/vote\n/poll_end' },
-      { name: 'Для сімʼї', value: '/biz\n/clanwar\n/meeting\n/event *(доступ обмежено)*\n/report\n/salary\n/rank\n/promote\n/demote' }
+      { name: 'Для сімʼї', value: '/biz\n/clanwar\n/meeting\n/event *(доступ обмежено)*\n/report\n/salary\n/rank\n/promote\n/demote\n/adminpanel *(доступ обмежено)*' }
     );
 }
 
@@ -235,7 +274,8 @@ const commands = [
     .addStringOption(o => o.setName('текст').setDescription('Текст рапорту').setRequired(true)),
   new SlashCommandBuilder().setName('salary').setDescription("Зарплата учасників сім'ї")
     .addSubcommand(s => s.setName('переглянути').setDescription('Переглянути зарплату').addUserOption(o => o.setName('учасник').setDescription('Чию зарплату переглянути (за замовчуванням свою)').setRequired(false)))
-    .addSubcommand(s => s.setName('встановити').setDescription('Встановити зарплату (обмежений доступ)').addUserOption(o => o.setName('учасник').setDescription('Учасник').setRequired(true)).addIntegerOption(o => o.setName('сума').setDescription('Сума зарплати').setRequired(true)))
+    .addSubcommand(s => s.setName('встановити').setDescription('Встановити зарплату (обмежений доступ)').addUserOption(o => o.setName('учасник').setDescription('Учасник').setRequired(true)).addIntegerOption(o => o.setName('сума').setDescription('Сума зарплати').setRequired(true))),
+  new SlashCommandBuilder().setName('adminpanel').setDescription('Адмін-панель з швидкими діями (доступ обмежено)')
 ].map(c => c.toJSON());
 
 const rest = new REST({ version: '10' }).setToken(TOKEN);
@@ -732,20 +772,27 @@ client.on('interactionCreate', async interaction => {
 
         let discordEventId = null;
         let discordEventError = null;
-        try {
-          const scheduledEvent = await interaction.guild.scheduledEvents.create({
-            name: name.slice(0, 100),
-            scheduledStartTime: startDate,
-            scheduledEndTime: endDate,
-            privacyLevel: GuildScheduledEventPrivacyLevel.GuildOnly,
-            entityType: GuildScheduledEventEntityType.External,
-            description: description.slice(0, 1000),
-            entityMetadata: { location: `#${interaction.channel.name}` }
-          });
-          discordEventId = scheduledEvent.id;
-        } catch (error) {
-          discordEventError = error.message;
-          console.error('Не вдалося створити подію Discord:', error);
+        const botMember = interaction.guild.members.me;
+        const botHasManageEvents = botMember?.permissions?.has(PermissionsBitField.Flags.ManageEvents) ?? false;
+
+        if (!botHasManageEvents) {
+          discordEventError = 'no_permission';
+        } else {
+          try {
+            const scheduledEvent = await interaction.guild.scheduledEvents.create({
+              name: name.slice(0, 100),
+              scheduledStartTime: startDate,
+              scheduledEndTime: endDate,
+              privacyLevel: GuildScheduledEventPrivacyLevel.GuildOnly,
+              entityType: GuildScheduledEventEntityType.External,
+              description: description.slice(0, 1000),
+              entityMetadata: { location: `#${interaction.channel.name}` }
+            });
+            discordEventId = scheduledEvent.id;
+          } catch (error) {
+            discordEventError = error.message;
+            console.error('Не вдалося створити подію Discord:', error);
+          }
         }
 
         events.push({
@@ -762,8 +809,11 @@ client.on('interactionCreate', async interaction => {
 
         if (!discordEventId) {
           embed.addFields({
-            name: '⚠️ Увага',
-            value: 'Не вдалося створити подію в розділі "Мероприятия" сервера (боту потрібен дозвіл **Manage Events**). Embed нижче все одно опубліковано.'
+            name: '⚠️ Подію в календарі сервера не створено',
+            value:
+              discordEventError === 'no_permission'
+                ? 'Боту бракує дозволу **Manage Events**. Видай його ролі бота в Налаштування сервера → Ролі, або перевидай запрошення за посиланням з README.'
+                : `Технічна причина: \`${discordEventError}\`.`
           });
         }
 
@@ -858,6 +908,42 @@ client.on('interactionCreate', async interaction => {
           return interaction.reply(`✅ Ранг **${user.tag}** встановлено: **${newRank}**`);
         }
         break;
+      }
+
+      case 'adminpanel': {
+        if (!hasRestrictedAccess(interaction.member)) {
+          return interaction.reply({ content: INSUFFICIENT_PERMS_MSG, ephemeral: true });
+        }
+
+        const embed = new EmbedBuilder()
+          .setColor(0x5865f2)
+          .setTitle('🛠️  Адмін-панель')
+          .setDescription(
+            `Швидкі дії для керування сім'єю **${FAMILY_NAME}**.\nНатисни кнопку — відкриється невелика форма.`
+          )
+          .setThumbnail(interaction.guild.iconURL() || null)
+          .addFields(
+            { name: '📅 Події', value: 'Створити або завершити подію сервера', inline: false },
+            { name: '🛡️ Модерація', value: 'Кік, бан, розбан, попередження, мут, розмут, очистка чату', inline: false }
+          )
+          .setFooter({ text: `Викликав: ${interaction.user.tag}` })
+          .setTimestamp();
+
+        const row1 = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('ap_event_create').setLabel('Створити евент').setEmoji('📅').setStyle(ButtonStyle.Success),
+          new ButtonBuilder().setCustomId('ap_event_end').setLabel('Закінчити евент').setEmoji('🏁').setStyle(ButtonStyle.Secondary),
+          new ButtonBuilder().setCustomId('ap_kick').setLabel('Кік').setEmoji('👢').setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId('ap_ban').setLabel('Бан').setEmoji('🔨').setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId('ap_unban').setLabel('Розбан').setEmoji('♻️').setStyle(ButtonStyle.Success)
+        );
+        const row2 = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('ap_warn').setLabel('Варн').setEmoji('⚠️').setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId('ap_mute').setLabel('Мут').setEmoji('🔇').setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId('ap_unmute').setLabel('Анмут').setEmoji('🔊').setStyle(ButtonStyle.Success),
+          new ButtonBuilder().setCustomId('ap_clear').setLabel('Очистити чат').setEmoji('🧹').setStyle(ButtonStyle.Primary)
+        );
+
+        return interaction.reply({ embeds: [embed], components: [row1, row2] });
       }
 
       case 'promote': {
