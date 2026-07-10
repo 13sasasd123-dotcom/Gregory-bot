@@ -1,7 +1,7 @@
 {
-  "name": "discord-test-bot",
-  "version": "1.0.0",
-  "description": "Простий Discord бот для перевірки токена та тестова команда /ping",
+  "name": "family-discord-bot",
+  "version": "1.1.0",
+  "description": "Сімейний Discord-бот: модерація, нагадування, дні народження, опитування, події та команди для сім'ї GTA 5 NG",
   "main": "index.js",
   "type": "commonjs",
   "scripts": {
